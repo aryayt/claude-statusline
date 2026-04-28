@@ -68,6 +68,16 @@ fi
 
 say "installed: $TARGET"
 
+# Drop the alias snippet next to the config so users can source it from shell rc
+ALIAS_SRC="$(dirname "$0")/scripts/shell/aliases.sh"
+ALIAS_DEST="$CONFIG_DIR/aliases.sh"
+if [ -f "$ALIAS_SRC" ]; then
+  install -m 0644 "$ALIAS_SRC" "$ALIAS_DEST"
+elif command -v curl >/dev/null 2>&1; then
+  curl -fsSL "$REPO_RAW/scripts/shell/aliases.sh" -o "$ALIAS_DEST" 2>/dev/null || true
+fi
+[ -f "$ALIAS_DEST" ] && say "aliases available: source $ALIAS_DEST"
+
 # ── Drop config stub if absent ──────────────────────────────────────────
 CFG="$CONFIG_DIR/config.env"
 if [ ! -f "$CFG" ]; then

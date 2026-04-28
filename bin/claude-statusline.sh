@@ -14,6 +14,8 @@
 
 set -u
 
+CSL_VERSION="0.1.1"
+
 # ── Config (overridable via env or ~/.config/claude-statusline/config.env) ─
 CSL_LABEL="${CSL_LABEL-claude}"
 CSL_SHOW_CWD="${CSL_SHOW_CWD:-1}"
@@ -42,6 +44,192 @@ else
   c_yellow=$'\033[33m'
   c_red=$'\033[31m'
 fi
+
+# ── Subcommand dispatch (handle before stdin reads) ─────────────────────
+cmd_help() {
+  cat <<HELP
+claude-statusline $CSL_VERSION — minimal tmux-aware statusline for Claude Code
+
+USAGE
+  claude-statusline                  Read JSON from stdin and render the line.
+                                     Wired into Claude Code's settings.json.
+  claude-statusline --doctor         Diagnose why the statusline isn't showing.
+  claude-statusline --preview        Render with a synthetic input. Useful to
+                                     verify look-and-feel without restarting CC.
+  claude-statusline --config         Open the config file in \$EDITOR.
+  claude-statusline --path           Print the path to this binary.
+  claude-statusline --version        Print version.
+  claude-statusline --help           Show this help.
+
+CONFIG
+  \$XDG_CONFIG_HOME/claude-statusline/config.env  (default: \$HOME/.config/...)
+  Toggleable elements: CSL_LABEL, CSL_SHOW_CWD, CSL_SHOW_BRANCH, CSL_SHOW_CTX,
+  CSL_SHOW_TMUX, CSL_SHOW_MODEL, CSL_CTX_WIDTH, CSL_CTX_LIMIT, CSL_CWD_DEPTH,
+  CSL_NO_COLOR, CSL_SEPARATOR.
+
+DOCS
+  https://github.com/aryayt/claude-statusline
+HELP
+}
+
+cmd_doctor() {
+  local self="${BASH_SOURCE[0]}"
+  local pass=0 fail=0
+  local claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+  local settings="$claude_dir/settings.json"
+  local local_settings="$claude_dir/settings.local.json"
+
+  # ANSI even when piped here — doctor output is for humans
+  local g=$'\033[32m' r=$'\033[31m' y=$'\033[33m' z=$'\033[0m' d=$'\033[2m'
+
+  ok()   { printf '  %sok%s   %s\n' "$g" "$z" "$1"; pass=$((pass + 1)); }
+  bad()  { printf '  %sFAIL%s %s\n' "$r" "$z" "$1"; [ -n "${2-}" ] && printf '       %s%s%s\n' "$d" "$2" "$z"; fail=$((fail + 1)); }
+  warn_() { printf '  %sWARN%s %s\n' "$y" "$z" "$1"; [ -n "${2-}" ] && printf '       %s%s%s\n' "$d" "$2" "$z"; }
+
+  echo "claude-statusline $CSL_VERSION doctor"
+  echo
+
+  echo "[1] tooling"
+  if command -v jq >/dev/null 2>&1; then
+    ok "jq present ($(jq --version))"
+  else
+    bad "jq not found" "install jq (apt: 'sudo apt install jq', brew: 'brew install jq')"
+  fi
+  if [ -n "${BASH_VERSION-}" ]; then
+    local maj="${BASH_VERSINFO[0]:-0}"
+    if [ "$maj" -ge 4 ]; then
+      ok "bash $BASH_VERSION"
+    else
+      bad "bash $BASH_VERSION (need 4+)"
+    fi
+  fi
+  command -v git >/dev/null 2>&1 && ok "git present" || warn_ "git not present (branch element will be skipped)"
+  command -v tmux >/dev/null 2>&1 && ok "tmux present" || warn_ "tmux not present (tmux element will be skipped)"
+
+  echo
+  echo "[2] binary"
+  if [ -x "$self" ]; then
+    ok "binary executable: $self"
+  else
+    bad "binary not executable: $self" "run: chmod +x \"$self\""
+  fi
+
+  echo
+  echo "[3] settings.json wiring"
+  echo "    user-global: $settings"
+  if [ -f "$settings" ]; then
+    if jq empty "$settings" 2>/dev/null; then
+      ok "settings.json is valid JSON"
+    else
+      bad "settings.json is not valid JSON" "open it and fix syntax errors"
+    fi
+    local cmd
+    cmd=$(jq -r '.statusLine.command // ""' "$settings" 2>/dev/null)
+    if [ -z "$cmd" ]; then
+      bad ".statusLine.command is missing" "re-run install.sh — it auto-wires"
+    else
+      printf '       %s.statusLine.command=%s%s\n' "$d" "$cmd" "$z"
+      # Expand env vars (Claude Code does this at runtime)
+      local expanded
+      expanded=$(eval "printf '%s' \"$cmd\"")
+      # First token = the executable; rest = arguments (e.g. "node script.mjs")
+      local head tail
+      head="${expanded%% *}"
+      tail="${expanded#"$head"}"
+      tail="${tail# }"
+      if [ -x "$expanded" ]; then
+        ok "command resolves to a single executable"
+      elif command -v "$head" >/dev/null 2>&1; then
+        ok "interpreter on PATH: $head"
+        if [ -n "$tail" ]; then
+          # Check if first arg looks like an existing file
+          local script="${tail%% *}"
+          if [ -f "$script" ] || [ -f "$expanded" ]; then
+            ok "script file exists: $script"
+          else
+            bad "script file not found: $script" "the path Claude Code will run resolves to nothing on disk"
+          fi
+        fi
+      else
+        bad "neither '$expanded' nor '$head' is executable" "fix the path or re-run install.sh"
+      fi
+    fi
+  else
+    bad "settings.json does not exist at $settings" "re-run install.sh — it'll create one"
+  fi
+
+  if [ -f "$local_settings" ]; then
+    echo "    local-override: $local_settings"
+    local lcmd
+    lcmd=$(jq -r '.statusLine.command // ""' "$local_settings" 2>/dev/null)
+    if [ -n "$lcmd" ]; then
+      warn_ "settings.local.json overrides statusLine: $lcmd" \
+            "this takes precedence over user-global. remove .statusLine from it or accept the override."
+    else
+      ok "settings.local.json present but does not override statusLine"
+    fi
+  fi
+
+  echo
+  echo "[4] live render"
+  local sample
+  sample=$(printf '{"workspace":{"current_dir":"%s"},"transcript_path":"/dev/null","model":{"display_name":"Test"}}' "$PWD")
+  local out
+  out=$(echo "$sample" | "$self" 2>&1) || true
+  if [ -n "$out" ]; then
+    ok "produced output"
+    printf '       %s%s%s\n' "$d" "$out" "$z"
+  else
+    bad "produced no output" "this is unexpected — please file an issue at github.com/aryayt/claude-statusline"
+  fi
+
+  echo
+  echo "[5] Claude Code"
+  if command -v claude >/dev/null 2>&1; then
+    ok "claude binary on PATH ($(command -v claude))"
+  else
+    warn_ "claude binary not found on PATH" "Claude Code itself isn't installed/visible. Statusline only renders inside it."
+  fi
+
+  echo
+  if [ "$fail" -eq 0 ]; then
+    printf '%sall checks passed.%s if Claude Code still doesn'\''t show the line, fully quit it (not just /clear) and reopen.\n' "$g" "$z"
+    return 0
+  else
+    printf '%s%d check(s) failed.%s fix the items above and re-run.\n' "$r" "$fail" "$z"
+    return 1
+  fi
+}
+
+cmd_preview() {
+  local sample
+  sample=$(printf '{"workspace":{"current_dir":"%s"},"transcript_path":"/dev/null","model":{"display_name":"Opus 4.7"}}' "$PWD")
+  echo "$sample" | "${BASH_SOURCE[0]}"
+  echo
+}
+
+cmd_config() {
+  local cfg="${CSL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-statusline/config.env}"
+  mkdir -p "$(dirname "$cfg")"
+  [ -f "$cfg" ] || cat > "$cfg" <<'EOF'
+# claude-statusline config
+# CSL_LABEL=claude
+# CSL_SHOW_MODEL=1
+# CSL_CTX_LIMIT=1000000
+EOF
+  "${EDITOR:-${VISUAL:-vi}}" "$cfg"
+}
+
+case "${1:-}" in
+  --help|-h)    cmd_help; exit 0 ;;
+  --version|-v) echo "claude-statusline $CSL_VERSION"; exit 0 ;;
+  --doctor)     cmd_doctor; exit $? ;;
+  --preview)    cmd_preview; exit 0 ;;
+  --config)     cmd_config; exit 0 ;;
+  --path)       readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}"; exit 0 ;;
+  "")           ;;
+  -*)           echo "claude-statusline: unknown flag '$1' (try --help)" >&2; exit 2 ;;
+esac
 
 # ── Read stdin ──────────────────────────────────────────────────────────
 input=""

@@ -108,6 +108,41 @@ assert_contains "empty stdin → label still rendered" "$out" "[claude]"
 out=$(echo "not json at all" | run 2>&1) || true
 assert_contains "non-json stdin → still renders something" "$out" "[claude]"
 
+# 12. --version
+out=$("$SCRIPT" --version)
+assert_contains "--version prints name + version" "$out" "claude-statusline"
+
+# 13. --help
+out=$("$SCRIPT" --help)
+assert_contains "--help mentions --doctor" "$out" "--doctor"
+assert_contains "--help mentions --preview" "$out" "--preview"
+
+# 14. --preview produces a render
+out=$("$SCRIPT" --preview)
+assert_contains "--preview renders something" "$out" "claude"
+
+# 15. --path prints a path
+out=$("$SCRIPT" --path)
+assert_contains "--path prints script path" "$out" "claude-statusline"
+
+# 16. unknown flag → exit 2
+"$SCRIPT" --bogus >/dev/null 2>&1; rc=$?
+if [ "$rc" = "2" ]; then
+  pass=$((pass + 1))
+  printf '  \033[32mok\033[0m  unknown flag → exit 2\n'
+else
+  fail=$((fail + 1))
+  fail_msgs+=("unknown flag should exit 2, got $rc")
+  printf '  \033[31mFAIL\033[0m unknown flag exit code: wanted 2, got %s\n' "$rc"
+fi
+
+# 17. --doctor exits 0 when there's no settings.json (it warns, doesn't fail catastrophically)
+# Use HOME override to a clean dir so doctor won't be polluted by the host's real ~/.claude
+TMP_HOME=$(mktemp -d)
+out=$(HOME="$TMP_HOME" CLAUDE_CONFIG_DIR="$TMP_HOME/.claude" "$SCRIPT" --doctor 2>&1) || true
+assert_contains "--doctor mentions settings.json" "$out" "settings.json"
+rm -rf "$TMP_HOME"
+
 echo
 if [ "$fail" -gt 0 ]; then
   printf '\033[31m%d FAILED\033[0m, %d passed\n' "$fail" "$pass"

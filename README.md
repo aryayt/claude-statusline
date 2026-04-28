@@ -36,9 +36,56 @@ cd claude-statusline
 ./install.sh
 ```
 
-## Wire it up
+## Subcommands
 
-Add to `~/.claude/settings.json`:
+The binary has a few self-help flags. Run them directly when something looks wrong:
+
+```bash
+claude-statusline --doctor    # diagnose why the line isn't rendering
+claude-statusline --preview   # render once with sample input (sanity check)
+claude-statusline --config    # open ~/.config/claude-statusline/config.env in $EDITOR
+claude-statusline --path      # print the binary's path
+claude-statusline --help
+claude-statusline --version
+```
+
+`--doctor` is what to reach for if the line never shows up. It checks `jq`/`bash`/`git`/`tmux` presence, settings.json validity and statusLine wiring (including `node script.mjs`-style commands and `settings.local.json` overrides), and does a live render with sample input.
+
+## Shell aliases
+
+Optional. After install, source the alias snippet from your shell rc:
+
+```bash
+echo 'source ~/.config/claude-statusline/aliases.sh' >> ~/.zshrc   # or ~/.bashrc
+```
+
+Adds: `cs`, `csd` (doctor), `csp` (preview), `csc` (config), `csh` (help).
+
+## just recipes
+
+If you have [just](https://github.com/casey/just) installed and you're working on the repo:
+
+```
+$ just
+Available recipes:
+    default
+    install
+    install-no-wire
+    uninstall
+    test
+    preview
+    doctor
+    config
+    path
+    push msg
+    release version
+```
+
+`just install` mirrors `./install.sh`. `just test` runs the smoke suite. `just doctor` runs the dev checkout's doctor (not the installed copy — useful while iterating).
+
+## Wire it up manually
+
+If you opted out of auto-wire, add to `~/.claude/settings.json`:
 
 ```json
 {
