@@ -171,6 +171,19 @@ out=$(HOME="$TMP_EMPTY" CLAUDE_CONFIG_DIR="$TMP_EMPTY/claude" "$SCRIPT" --doctor
 assert_contains "doctor reports empty settings.json" "$out" "empty (0 bytes)"
 rm -rf "$TMP_EMPTY"
 
+# 20. ctx bar renders at 0% even with no transcript (fresh-session UX, v0.1.3)
+out=$(echo '{"workspace":{"current_dir":"/tmp"}}' | run)
+assert_contains "ctx renders without transcript_path" "$out" "ctx:"
+assert_contains "ctx shows 0% on fresh session" "$out" "0%"
+
+# 21. ctx bar still renders when transcript_path points to /dev/null
+out=$(echo '{"workspace":{"current_dir":"/tmp"},"transcript_path":"/dev/null"}' | run)
+assert_contains "ctx renders with /dev/null transcript" "$out" "0%"
+
+# 22. CSL_SEPARATOR override (ASCII fallback for terminals without unicode)
+out=$(echo '{"workspace":{"current_dir":"/tmp"}}' | CSL_NO_COLOR=1 CSL_SEPARATOR=" | " "$SCRIPT")
+assert_contains "ASCII separator override" "$out" "[claude] | "
+
 echo
 if [ "$fail" -gt 0 ]; then
   printf '\033[31m%d FAILED\033[0m, %d passed\n' "$fail" "$pass"

@@ -14,7 +14,7 @@
 
 set -u
 
-CSL_VERSION="0.1.2"
+CSL_VERSION="0.1.3"
 
 # ── Config (overridable via env or ~/.config/claude-statusline/config.env) ─
 CSL_LABEL="${CSL_LABEL-claude}"
@@ -311,11 +311,13 @@ render_branch() {
 
 render_ctx() {
   [ "$CSL_SHOW_CTX" = "1" ] || return
-  [ -n "$transcript" ] && [ -f "$transcript" ] || return
-  command -v jq >/dev/null 2>&1 || return
 
-  local total
-  total=$(tail -n 200 "$transcript" 2>/dev/null | jq -rs '
+  # Always render — at 0% when no transcript yet (fresh session), at the
+  # actual % once Claude Code has written usage to it. Hiding the bar
+  # for fresh sessions made people think the install was broken.
+  local total=0
+  if [ -n "$transcript" ] && [ -f "$transcript" ] && command -v jq >/dev/null 2>&1; then
+    total=$(tail -n 200 "$transcript" 2>/dev/null | jq -rs '
     map(select((.message.usage // .usage) != null))
     | if length == 0 then 0
       else (last | (.message.usage // .usage)
@@ -325,7 +327,8 @@ render_ctx() {
           + (.output_tokens // 0))
       end
   ' 2>/dev/null)
-  [[ "$total" =~ ^[0-9]+$ ]] || total=0
+    [[ "$total" =~ ^[0-9]+$ ]] || total=0
+  fi
 
   local limit=$CSL_CTX_LIMIT
   [ "$limit" -lt 1 ] && limit=200000
