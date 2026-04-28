@@ -18,7 +18,15 @@ Everything you see above is opt-out. The script does nothing it isn't told to do
 curl -fsSL https://raw.githubusercontent.com/aryayt/claude-statusline/main/install.sh | bash
 ```
 
-That drops the binary at `~/.local/bin/claude-statusline`, writes a config stub at `~/.config/claude-statusline/config.env`, and prints the snippet to paste into `~/.claude/settings.json`.
+That drops the binary at `~/.local/bin/claude-statusline`, writes a config stub at `~/.config/claude-statusline/config.env`, and **automatically wires it into `~/.claude/settings.json`** (with a timestamped backup of any pre-existing `statusLine`).
+
+Then restart Claude Code. That's it.
+
+If you'd rather paste the wiring yourself, pass `--no-wire`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aryayt/claude-statusline/main/install.sh | bash -s -- --no-wire
+```
 
 Or, from a clone:
 

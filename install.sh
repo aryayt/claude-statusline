@@ -11,7 +11,30 @@ set -euo pipefail
 REPO_RAW="${CSL_REPO_RAW:-https://raw.githubusercontent.com/aryayt/claude-statusline/main}"
 BIN_DIR="${CSL_BIN_DIR:-$HOME/.local/bin}"
 CONFIG_DIR="${CSL_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-statusline}"
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 TARGET="$BIN_DIR/claude-statusline"
+AUTO_WIRE="${CSL_AUTO_WIRE:-1}"
+
+# Flags: --no-wire skips the settings.json edit; --wire forces it.
+for arg in "$@"; do
+  case "$arg" in
+    --no-wire) AUTO_WIRE=0 ;;
+    --wire)    AUTO_WIRE=1 ;;
+    --help|-h)
+      cat <<USAGE
+claude-statusline installer
+
+Usage: install.sh [--wire | --no-wire]
+
+Env:
+  CSL_BIN_DIR       Where to drop the binary (default: \$HOME/.local/bin)
+  CSL_CONFIG_DIR    Where to write the config (default: \$XDG_CONFIG_HOME/claude-statusline)
+  CLAUDE_CONFIG_DIR Where Claude Code's settings.json lives (default: \$HOME/.claude)
+  CSL_AUTO_WIRE     1 (default) auto-edits settings.json; 0 prints snippet only
+USAGE
+      exit 0 ;;
+  esac
+done
 
 say() { printf '\033[36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m!! \033[0m%s\n' "$*" >&2; }
@@ -69,11 +92,14 @@ else
   say "existing config preserved: $CFG"
 fi
 
-# ── Print settings.json snippet ─────────────────────────────────────────
-cat <<EOF
+# ── Wire up Claude Code's settings.json ─────────────────────────────────
+SETTINGS="$CLAUDE_DIR/settings.json"
+
+print_snippet() {
+  cat <<EOF
 
 ────────────────────────────────────────────────────────────────────
- Add this to ~/.claude/settings.json (or your project .claude/settings.json):
+ Add this to $SETTINGS (or your project .claude/settings.json):
 
   "statusLine": {
     "type": "command",
@@ -82,9 +108,53 @@ cat <<EOF
 
  Then restart Claude Code.
 ────────────────────────────────────────────────────────────────────
+EOF
+}
+
+if [ "$AUTO_WIRE" = "1" ]; then
+  mkdir -p "$CLAUDE_DIR"
+  if [ -f "$SETTINGS" ]; then
+    # Idempotent: if statusLine.command already points to TARGET, noop.
+    current=$(jq -r '.statusLine.command // ""' "$SETTINGS" 2>/dev/null || echo "")
+    if [ "$current" = "$TARGET" ]; then
+      say "settings.json already wired → $TARGET"
+    else
+      backup="$SETTINGS.bak.$(date +%Y%m%d-%H%M%S)"
+      cp "$SETTINGS" "$backup"
+      tmp=$(mktemp)
+      if jq --arg cmd "$TARGET" '.statusLine = {type:"command", command:$cmd}' "$SETTINGS" > "$tmp"; then
+        mv "$tmp" "$SETTINGS"
+        if [ -n "$current" ]; then
+          say "wired statusLine → $TARGET (previous: $current; backup: $backup)"
+        else
+          say "wired statusLine → $TARGET (backup: $backup)"
+        fi
+      else
+        rm -f "$tmp"
+        warn "could not edit $SETTINGS — printing snippet to paste manually"
+        print_snippet
+      fi
+    fi
+  else
+    cat > "$SETTINGS" <<JSON
+{
+  "statusLine": {
+    "type": "command",
+    "command": "$TARGET"
+  }
+}
+JSON
+    say "created $SETTINGS with statusLine wired"
+  fi
+  say "restart Claude Code for the statusline to render"
+else
+  print_snippet
+fi
+
+cat <<EOF
 
  Tweak elements in: $CFG
- Run again to update: $0
+ Re-run installer to update: $0 [--wire | --no-wire]
 EOF
 
 # ── PATH hint ───────────────────────────────────────────────────────────
