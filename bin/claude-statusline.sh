@@ -51,14 +51,24 @@ fi
 
 cwd=""; transcript=""; model_id=""; model_name=""
 if [ -n "$input" ] && command -v jq >/dev/null 2>&1; then
-  IFS=$'\t' read -r cwd transcript model_id model_name < <(
+  # One value per line, then read by index. (read with IFS=$'\t' collapses
+  # consecutive tabs because tab is whitespace IFS, so @tsv with empty
+  # middle fields silently shifts later values into earlier vars.)
+  fields=()
+  while IFS= read -r line; do
+    fields+=("$line")
+  done < <(
     printf '%s' "$input" | jq -r '
-      [ (.workspace.current_dir // .cwd // ""),
-        (.transcript_path // ""),
-        (.model.id // ""),
-        (.model.display_name // .model.id // "") ] | @tsv
+      .workspace.current_dir // .cwd // "",
+      .transcript_path // "",
+      .model.id // "",
+      .model.display_name // .model.id // ""
     ' 2>/dev/null
   )
+  cwd="${fields[0]-}"
+  transcript="${fields[1]-}"
+  model_id="${fields[2]-}"
+  model_name="${fields[3]-}"
 fi
 [ -z "$cwd" ] && cwd="$PWD"
 
