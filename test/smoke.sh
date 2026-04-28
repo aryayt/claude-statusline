@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# claude-statusline smoke tests
+# Runs the script with synthetic input and checks expected output.
+# Usage: ./test/smoke.sh
+
+set -u
+
+cd "$(dirname "$0")/.."
+SCRIPT="bin/claude-statusline.sh"
+
+pass=0
+fail=0
+fail_msgs=()
+
+assert_contains() {
+  local name="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" == *"$needle"* ]]; then
+    pass=$((pass + 1))
+    printf '  \033[32mok\033[0m  %s\n' "$name"
+  else
+    fail=$((fail + 1))
+    fail_msgs+=("$name: expected to contain '$needle', got '$haystack'")
+    printf '  \033[31mFAIL\033[0m %s — wanted '%s' in '%s'\n' "$name" "$needle" "$haystack"
+  fi
+}
+
+assert_not_contains() {
+  local name="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then
+    pass=$((pass + 1))
+    printf '  \033[32mok\033[0m  %s\n' "$name"
+  else
+    fail=$((fail + 1))
+    fail_msgs+=("$name: should NOT contain '$needle', got '$haystack'")
+    printf '  \033[31mFAIL\033[0m %s — '%s' should not be in '%s'\n' "$name" "$needle" "$haystack"
+  fi
+}
+
+# Common no-color invocation
+run() {
+  CSL_NO_COLOR=1 "$SCRIPT" "$@"
+}
+
+# Make a fresh ephemeral git repo for branch tests
+TMP_REPO=$(mktemp -d)
+( cd "$TMP_REPO" && git init -q -b main && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init )
+
+# Make a synthetic transcript with a known usage
+TR=$(mktemp /tmp/csl-test-tr.XXXXXX.jsonl)
+cat > "$TR" <<'EOF'
+{"type":"user","message":{"role":"user","content":"hi"}}
+{"type":"assistant","message":{"role":"assistant","content":"x","usage":{"input_tokens":100,"cache_read_input_tokens":40000,"cache_creation_input_tokens":10000,"output_tokens":200}}}
+EOF
+
+cleanup() {
+  rm -rf "$TMP_REPO" "$TR"
+}
+trap cleanup EXIT
+
+echo "running smoke tests"
+
+# 1. cwd renders
+out=$(echo "{\"workspace\":{\"current_dir\":\"$TMP_REPO\"},\"transcript_path\":\"/dev/null\"}" | run)
+assert_contains "cwd shown" "$out" "$(basename "$TMP_REPO")"
+
+# 2. label shown
+assert_contains "default label shown" "$out" "[claude]"
+
+# 3. branch shows in a git repo
+assert_contains "branch shows in git repo" "$out" "main"
+
+# 4. non-git dir → no branch
+out=$(echo '{"workspace":{"current_dir":"/tmp"},"transcript_path":"/dev/null"}' | run)
+assert_not_contains "branch absent in non-git" "$out" "main"
+assert_contains "cwd shown in non-git" "$out" "/tmp"
+
+# 5. ctx bar from real transcript (50300 tokens / 200000 = 25%)
+out=$(echo "{\"workspace\":{\"current_dir\":\"/tmp\"},\"transcript_path\":\"$TR\"}" | run)
+assert_contains "ctx bar present" "$out" "ctx:"
+assert_contains "ctx percent visible" "$out" "25%"
+
+# 6. ctx limit override (50300 / 1000000 = 5%)
+out=$(echo "{\"workspace\":{\"current_dir\":\"/tmp\"},\"transcript_path\":\"$TR\"}" | CSL_CTX_LIMIT=1000000 CSL_NO_COLOR=1 "$SCRIPT")
+assert_contains "ctx limit override" "$out" "5%"
+
+# 7. all elements off → just label
+out=$(echo '{"workspace":{"current_dir":"/tmp"},"transcript_path":"/dev/null"}' \
+  | CSL_NO_COLOR=1 CSL_SHOW_CWD=0 CSL_SHOW_BRANCH=0 CSL_SHOW_CTX=0 CSL_SHOW_TMUX=0 "$SCRIPT")
+assert_contains "label remains when all off" "$out" "[claude]"
+assert_not_contains "no cwd when off" "$out" "/tmp"
+
+# 8. empty label → no [...] prefix
+out=$(echo '{"workspace":{"current_dir":"/tmp"},"transcript_path":"/dev/null"}' \
+  | CSL_NO_COLOR=1 CSL_LABEL="" "$SCRIPT")
+assert_not_contains "no label" "$out" "[claude]"
+assert_contains "cwd still shown" "$out" "/tmp"
+
+# 9. model toggle on with display_name only (no .model.id) — regression for the TSV-collapse bug
+out=$(echo '{"workspace":{"current_dir":"/tmp"},"transcript_path":"/dev/null","model":{"display_name":"Opus 4.7"}}' \
+  | CSL_NO_COLOR=1 CSL_SHOW_MODEL=1 "$SCRIPT")
+assert_contains "model name with no .model.id (regression)" "$out" "Opus 4.7"
+
+# 10. empty stdin doesn't crash, falls back to PWD
+out=$(echo "" | run)
+assert_contains "empty stdin → label still rendered" "$out" "[claude]"
+
+# 11. broken/non-JSON stdin doesn't crash
+out=$(echo "not json at all" | run 2>&1) || true
+assert_contains "non-json stdin → still renders something" "$out" "[claude]"
+
+echo
+if [ "$fail" -gt 0 ]; then
+  printf '\033[31m%d FAILED\033[0m, %d passed\n' "$fail" "$pass"
+  for m in "${fail_msgs[@]}"; do echo "  - $m"; done
+  exit 1
+else
+  printf '\033[32mall %d passed\033[0m\n' "$pass"
+fi

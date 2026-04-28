@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  smoke:
+    name: smoke
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install jq (macOS)
+        if: matrix.os == 'macos-latest'
+        run: brew install jq
+
+      - name: Tool versions
+        run: |
+          bash --version | head -1
+          jq --version
+          git --version
+
+      - name: Run smoke tests
+        run: ./test/smoke.sh
+
+      - name: Installer dry-run (clone path)
+        env:
+          CSL_BIN_DIR: ${{ github.workspace }}/_stage/bin
+          CSL_CONFIG_DIR: ${{ github.workspace }}/_stage/cfg
+        run: |
+          mkdir -p "$CSL_BIN_DIR" "$CSL_CONFIG_DIR"
+          ./install.sh
+          echo '{"workspace":{"current_dir":"/tmp"},"transcript_path":"/dev/null"}' \
+            | CSL_NO_COLOR=1 "$CSL_BIN_DIR/claude-statusline"
+          echo
