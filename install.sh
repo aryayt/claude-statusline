@@ -123,7 +123,10 @@ EOF
 
 if [ "$AUTO_WIRE" = "1" ]; then
   mkdir -p "$CLAUDE_DIR"
-  if [ -f "$SETTINGS" ]; then
+  # Treat empty / unparseable settings.json as if it doesn't exist.
+  # (jq on a 0-byte file yields 0-byte output AND exit 0, which silently
+  # produced empty-but-"wired" files in v0.1.1.)
+  if [ -f "$SETTINGS" ] && [ -s "$SETTINGS" ] && jq empty "$SETTINGS" 2>/dev/null; then
     # Idempotent: if statusLine.command already points to TARGET, noop.
     current=$(jq -r '.statusLine.command // ""' "$SETTINGS" 2>/dev/null || echo "")
     if [ "$current" = "$TARGET" ]; then
@@ -132,7 +135,8 @@ if [ "$AUTO_WIRE" = "1" ]; then
       backup="$SETTINGS.bak.$(date +%Y%m%d-%H%M%S)"
       cp "$SETTINGS" "$backup"
       tmp=$(mktemp)
-      if jq --arg cmd "$TARGET" '.statusLine = {type:"command", command:$cmd}' "$SETTINGS" > "$tmp"; then
+      if jq --arg cmd "$TARGET" '.statusLine = {type:"command", command:$cmd}' "$SETTINGS" > "$tmp" \
+         && [ -s "$tmp" ]; then
         mv "$tmp" "$SETTINGS"
         if [ -n "$current" ]; then
           say "wired statusLine → $TARGET (previous: $current; backup: $backup)"
@@ -146,6 +150,12 @@ if [ "$AUTO_WIRE" = "1" ]; then
       fi
     fi
   else
+    # File missing, empty, or unparseable. Back up if non-empty, then create fresh.
+    if [ -s "$SETTINGS" ]; then
+      backup="$SETTINGS.bak.$(date +%Y%m%d-%H%M%S)"
+      cp "$SETTINGS" "$backup"
+      warn "existing $SETTINGS was unparseable — backed up to $backup"
+    fi
     cat > "$SETTINGS" <<JSON
 {
   "statusLine": {
@@ -154,7 +164,12 @@ if [ "$AUTO_WIRE" = "1" ]; then
   }
 }
 JSON
-    say "created $SETTINGS with statusLine wired"
+    if [ -f "$SETTINGS" ] && [ -s "$SETTINGS" ]; then
+      say "wrote fresh $SETTINGS with statusLine wired"
+    else
+      bad_msg="failed to create $SETTINGS"
+      warn "$bad_msg" || true
+    fi
   fi
   say "restart Claude Code for the statusline to render"
 else

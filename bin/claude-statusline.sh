@@ -14,7 +14,7 @@
 
 set -u
 
-CSL_VERSION="0.1.1"
+CSL_VERSION="0.1.2"
 
 # ── Config (overridable via env or ~/.config/claude-statusline/config.env) ─
 CSL_LABEL="${CSL_LABEL-claude}"
@@ -118,7 +118,9 @@ cmd_doctor() {
   echo "[3] settings.json wiring"
   echo "    user-global: $settings"
   if [ -f "$settings" ]; then
-    if jq empty "$settings" 2>/dev/null; then
+    if [ ! -s "$settings" ]; then
+      bad "settings.json is empty (0 bytes)" "re-run install.sh — v0.1.2+ handles this; older versions wrote 0-byte files silently"
+    elif jq empty "$settings" 2>/dev/null; then
       ok "settings.json is valid JSON"
     else
       bad "settings.json is not valid JSON" "open it and fix syntax errors"

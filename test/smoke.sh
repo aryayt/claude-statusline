@@ -143,6 +143,34 @@ out=$(HOME="$TMP_HOME" CLAUDE_CONFIG_DIR="$TMP_HOME/.claude" "$SCRIPT" --doctor 
 assert_contains "--doctor mentions settings.json" "$out" "settings.json"
 rm -rf "$TMP_HOME"
 
+# 18. Regression: install.sh against a 0-byte settings.json must produce a non-empty file
+TMP_FIX=$(mktemp -d)
+mkdir -p "$TMP_FIX/claude"
+: > "$TMP_FIX/claude/settings.json"
+CSL_BIN_DIR="$TMP_FIX/bin" CSL_CONFIG_DIR="$TMP_FIX/cfg" CLAUDE_CONFIG_DIR="$TMP_FIX/claude" \
+  ./install.sh > /dev/null 2>&1
+size=$(wc -c < "$TMP_FIX/claude/settings.json" 2>/dev/null | tr -d ' ')
+if [ -n "$size" ] && [ "$size" -gt 10 ]; then
+  pass=$((pass + 1))
+  printf '  \033[32mok\033[0m  install.sh wires 0-byte settings.json (regression v0.1.2)\n'
+else
+  fail=$((fail + 1))
+  fail_msgs+=("install.sh on empty settings.json should write JSON, got $size bytes")
+  printf '  \033[31mFAIL\033[0m install.sh left settings.json at %s bytes\n' "$size"
+fi
+# And the resulting file must contain statusLine.command
+out=$(jq -r '.statusLine.command // ""' "$TMP_FIX/claude/settings.json" 2>/dev/null)
+assert_contains "wired settings.json contains statusLine.command" "$out" "claude-statusline"
+rm -rf "$TMP_FIX"
+
+# 19. Doctor flags an empty settings.json explicitly (not just "valid JSON")
+TMP_EMPTY=$(mktemp -d)
+mkdir -p "$TMP_EMPTY/claude"
+: > "$TMP_EMPTY/claude/settings.json"
+out=$(HOME="$TMP_EMPTY" CLAUDE_CONFIG_DIR="$TMP_EMPTY/claude" "$SCRIPT" --doctor 2>&1) || true
+assert_contains "doctor reports empty settings.json" "$out" "empty (0 bytes)"
+rm -rf "$TMP_EMPTY"
+
 echo
 if [ "$fail" -gt 0 ]; then
   printf '\033[31m%d FAILED\033[0m, %d passed\n' "$fail" "$pass"
